@@ -11,6 +11,7 @@ import {
   type FollowView,
   type GrantInput,
   type GrantWriteOptions,
+  type UpdateGrantInput,
   type InboxEventView,
   type InboxItemView,
   type Me,
@@ -1118,6 +1119,17 @@ export async function createGrant(input: GrantInput): Promise<string | null> {
     return null
   } catch (error) {
     // Kept open on a lockout they said no to, with what would avoid it.
+    return lockout(error) ? `${said(error)}. Make a grant that names you there first.` : said(error)
+  }
+}
+
+/** Changes a grant in place: principals added and removed, and a `can` that replaces its own. Answers what the board refused it for, or null once it's changed. */
+export async function updateGrant(id: string, input: UpdateGrantInput): Promise<string | null> {
+  try {
+    await askingFirst((options) => team.updateGrant(id, input, options))
+    await loadGrants()
+    return null
+  } catch (error) {
     return lockout(error) ? `${said(error)}. Make a grant that names you there first.` : said(error)
   }
 }

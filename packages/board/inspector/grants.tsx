@@ -1,13 +1,13 @@
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import type { ExplainPrincipal, Explanation, GrantCan, GrantView, PrincipalInput } from '@vercel/board'
+import type { ExplainPrincipal, Explanation, GrantCan, GrantView, PrincipalInput, PrincipalView } from '@vercel/board'
 import { PERMISSIONS } from '@vercel/board/access'
 import * as board from './board.ts'
 import { Ago, here, navigate, type Where } from './nav.tsx'
 import { Actions } from './settings.tsx'
-import { canFromLines, nameOf, type State, type Viewer } from './store.ts'
+import { canFromLines, linesFromCan, nameOf, type State, type Viewer } from './store.ts'
 import { fieldMenu, nativeMenu, Panel, Suggest, Unlisted } from './ui.tsx'
-import { grantedTo, said } from './words.ts'
+import { grantedTo, principalName, said } from './words.ts'
 
 // Access: what you may do, the grants that let everyone else in, and the board's own answer to
 // "who decides this channel, for whom". The page shows what the board says; it works nothing out.
@@ -61,7 +61,7 @@ export function Access(props: { state: State; viewer: Viewer; where: Where }) {
       <h3>Grants</h3>
       <Unlisted listed={grants} />
       {grants.is === 'here' && grants.items.length === 0 && <p className="empty">No grants</p>}
-      {grants.is === 'here' && grants.items.map((grant) => <GrantRow key={grant.id} grant={grant} state={state} revoke={viewer.manages} />)}
+      {grants.is === 'here' && grants.items.map((grant) => <GrantRow key={grant.id} grant={grant} state={state} manage={viewer.manages} />)}
     </>
   )
 }
@@ -79,7 +79,7 @@ function Can({ can }: { can: Record<string, 'all' | readonly string[]> }) {
   )
 }
 
-function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; revoke: boolean }) {
+function GrantRow({ grant, state, manage }: { grant: GrantView; state: State; manage: boolean }) {
   const who = grantedTo(grant.principals)
   return (
     <div className="grant-row" {...nativeMenu}>
@@ -98,7 +98,8 @@ function GrantRow({ grant, state, revoke }: { grant: GrantView; state: State; re
           "The board's own"
         )}
       </span>
-      {revoke && (
+      {manage && <UpdateGrant grant={grant} />}
+      {manage && (
         <button className="act quiet" onClick={() => confirm(`Revoke ${grant.id}? ${who} can't use what it gave from their next request.`) && void board.revokeGrant(grant.id)}>
           Revoke
         </button>
@@ -224,7 +225,7 @@ function Explained({ explanation, subject, state }: { explanation: Explanation; 
         )}
       </dl>
       {grants.map((grant) => (
-        <GrantRow key={grant.id} grant={grant} state={state} revoke={false} />
+        <GrantRow key={grant.id} grant={grant} state={state} manage={false} />
       ))}
     </div>
   )
@@ -243,6 +244,123 @@ function principalOf(kind: (typeof GRANT_KINDS)[number], fields: Record<string, 
   if (kind === 'github') return { kind, repository: id, ...(fields.workflow?.trim() ? { workflow: fields.workflow.trim() } : {}), ...(fields.branch?.trim() ? { branch: fields.branch.trim() } : {}) }
   if (kind === 'app') return { kind, app: id }
   return { kind }
+}
+
+/** A principal the board keeps, as an update names it to remove it: by who it is, environments aside. */
+function removalOf(principal: PrincipalView): PrincipalInput {
+  switch (principal.kind) {
+    case 'user':
+      return { kind: 'user', userId: principal.userId }
+    case 'project':
+      return { kind: 'project', project: principal.projectId }
+    case 'github':
+      return {
+        kind: 'github',
+        repository: principal.repository,
+        ...(principal.workflow ? { workflow: principal.workflow } : {}),
+        ...(principal.branch ? { branch: principal.branch } : {}),
+        ...(principal.event ? { event: principal.event } : {}),
+      }
+    case 'oidc':
+      return { kind: 'oidc', issuer: principal.issuer, claims: principal.claims, ...(principal.audience ? { audience: principal.audience } : {}) }
+    case 'app':
+      return { kind: 'app', app: principal.clientId }
+    default:
+      return { kind: principal.kind }
+  }
+}
+
+/**
+ * A grant, changed in place: who it names (untick to remove, name one more to add) and what it
+ * gives, starting from what it gives now. The board checks the change, and says what's wrong
+ * with one it refuses; nothing is sent until Update, and an unchanged grant sends nothing.
+ */
+function UpdateGrant({ grant }: { grant: GrantView }) {
+  const [open, setOpen] = useState(false)
+  const [kept, setKept] = useState<readonly boolean[]>(() => grant.principals.map(() => true))
+  const [kind, setKind] = useState<(typeof GRANT_KINDS)[number]>('user')
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const [adding, setAdding] = useState(false)
+  const [lines, setLines] = useState(() => linesFromCan(grant.can))
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setProblem(null), [kept, kind, fields, adding, lines])
+  // The grant as the board last gave it is what an update starts from, each time it opens.
+  const show = (next: boolean) => {
+    if (next) {
+      setKept(grant.principals.map(() => true))
+      setKind('user')
+      setFields({})
+      setAdding(false)
+      setLines(linesFromCan(grant.can))
+    }
+    setOpen(next)
+  }
+  const named = !isKind(kind) || (fields.id ?? '').trim() !== ''
+  const update = async () => {
+    const read = canFromLines(lines)
+    if ('problem' in read) return setProblem(read.problem)
+    const remove = grant.principals.filter((_, at) => !kept[at]).map(removalOf)
+    const add = adding && named ? [principalOf(kind, fields)] : []
+    if (grant.principals.length - remove.length + add.length === 0) return setProblem('A grant names someone: keep a principal, or add one.')
+    const can = linesFromCan(read.can) === linesFromCan(grant.can) ? undefined : (read.can as GrantCan)
+    if (remove.length === 0 && add.length === 0 && can === undefined) return setProblem('Nothing changed.')
+    setBusy(true)
+    const refused = await board.updateGrant(grant.id, {
+      ...(add.length > 0 ? { add } : {}),
+      ...(remove.length > 0 ? { remove } : {}),
+      ...(can !== undefined ? { can } : {}),
+    })
+    setBusy(false)
+    if (refused) return setProblem(refused)
+    setOpen(false)
+  }
+  return (
+    <Panel title={`Update ${grant.id}`} trigger="Update" triggerClass="act quiet" open={open} onOpenChange={show}>
+      <form
+        className="ask"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void update()
+        }}
+        {...fieldMenu}
+      >
+        {grant.principals.map((principal, at) => (
+          <label key={at} className="hint">
+            <input
+              type="checkbox"
+              checked={kept[at] ?? true}
+              onChange={(event) => setKept(kept.map((was, index) => (index === at ? event.target.checked : was)))}
+            />{' '}
+            {principalName(principal)}
+          </label>
+        ))}
+        <Who
+          kinds={GRANT_KINDS}
+          labels={GRANT_LABELS}
+          kind={kind}
+          onKind={(next) => {
+            setKind(next)
+            setAdding(true)
+          }}
+          fields={fields}
+          onField={(name, value) => {
+            setFields((current) => ({ ...current, [name]: value }))
+            setAdding(true)
+          }}
+        />
+        <textarea className="code can" rows={3} value={lines} spellCheck={false} placeholder={'work/=read,post\nsecrets/=none'} onChange={(event) => setLines(event.target.value)} />
+        {problem ? (
+          <p className="hint error-text">{problem}</p>
+        ) : (
+          <p className="hint">Untick who it stops naming, name one more to add them, and a line per pattern: all, none, or any of {PERMISSIONS.join(', ')}.</p>
+        )}
+        <button type="submit" className="send small" disabled={busy || !lines.trim() || (adding && !named)}>
+          Update
+        </button>
+      </form>
+    </Panel>
+  )
 }
 
 /** A new grant: who, and what they may do where. The board checks it, and says what's wrong with one it refuses. */

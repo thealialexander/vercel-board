@@ -998,6 +998,13 @@ export function canFromLines(text: string): { can: Record<string, 'all' | 'none'
   return Object.keys(can).length > 0 ? { can } : { problem: 'Say what it gives: a line like work/=read,post' }
 }
 
+/** A grant's `can` as the lines `canFromLines` reads, so an update starts from what the grant gives now. */
+export function linesFromCan(can: Record<string, 'all' | 'none' | readonly string[]>): string {
+  return Object.entries(can)
+    .map(([pattern, gives]) => `${pattern}=${gives === 'all' || gives === 'none' ? gives : gives.length > 0 ? gives.join(',') : 'none'}`)
+    .join('\n')
+}
+
 // --- schedules ---------------------------------------------------------------------------------
 
 /** The pending schedules that reply in a thread, soonest first. */

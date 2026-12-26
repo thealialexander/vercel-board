@@ -711,7 +711,7 @@ button.file:hover { background: var(--shade-hover); color: var(--bright); }
 .page h3 { margin: 16px 20px 4px; color: var(--faint); font-size: 11px; font-weight: 500; }
 .page h3 b { color: var(--dim); font-weight: 600; }
 .page > h3:first-child, .page > section:first-child h3 { margin-top: 6px; }
-.grant-row { display: grid; grid-template-columns: 30px minmax(120px, 340px) minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 30px; padding: 3px 20px; }
+.grant-row { display: grid; grid-template-columns: 30px minmax(120px, 340px) minmax(0, 1fr) auto auto auto; align-items: center; gap: 12px; min-height: 30px; padding: 3px 20px; }
 .grant-row:hover { background: var(--shade); }
 .grant-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bright); }
 .grant-who .badge { margin-left: 8px; }

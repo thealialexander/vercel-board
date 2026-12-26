@@ -493,6 +493,12 @@ describe('the inspector store', () => {
     expect(store.canFromLines('  \n')).toHaveProperty('problem')
   })
 
+  it("writes a grant's can as the lines an update starts from, and reads them back", () => {
+    const can = { 'work/': ['read', 'post'], 'secrets/': [], '*': 'all' } as const
+    expect(store.linesFromCan(can)).toBe('work/=read,post\nsecrets/=none\n*=all')
+    expect(store.canFromLines(store.linesFromCan(can))).toEqual({ can: { 'work/': ['read', 'post'], 'secrets/': 'none', '*': 'all' } })
+  })
+
   it('names who a grant is for', () => {
     expect(principalName({ kind: 'user', userId: 'u_1', email: 'ada@acme.com' })).toBe('ada@acme.com')
     expect(principalName({ kind: 'user', userId: 'u_1', email: null })).toBe('u_1')
