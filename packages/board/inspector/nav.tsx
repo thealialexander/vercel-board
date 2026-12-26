@@ -19,7 +19,7 @@ const current = () => (location.pathname === base || location.pathname.startsWit
 /** Where one of the page's paths is in the address bar. */
 const address = (to: string) => `${base}${to}`
 
-/** `to` without `message`: only `pointAt` points at a message. */
+/** `to` without `message`: a move elsewhere leaves the pointed-at message behind. */
 function unpointed(to: string): string {
   const at = to.indexOf('?')
   if (at === -1) return to
@@ -38,16 +38,43 @@ export function navigate(to: string, replace = false) {
 
 let pointings = 0
 
+/** The page's own path to one message: its channel, its thread open, and the message pointed at. */
+const atMessage = (thread: string, channel: string, message: string) => `/c/${channel}?thread=${thread}&message=${message}`
+
+/**
+ * A message's full address on this page, to paste anywhere: it opens the message's channel with
+ * its thread open at the message, wherever it's opened from. A bare id names the message on its
+ * board; this names the board and the page too.
+ */
+export function messageLink(thread: string, channel: string, message: string): string {
+  return `${location.origin}${address(atMessage(thread, channel, message))}`
+}
+
 /**
  * Opens a thread at one of its messages (`?thread=812&message=815`), which its pane scrolls to
  * and marks. Pointing at the message the URL already points at marks it again.
  */
 export function pointAt(thread: string, channel: string, message: string) {
-  const to = `/c/${channel}?thread=${thread}&message=${message}`
+  const to = atMessage(thread, channel, message)
   const state = { pointed: ++pointings }
   if (to === current() + location.search) history.replaceState(state, '', address(to))
   else history.pushState(state, '', address(to))
   dispatchEvent(new PopStateEvent('popstate'))
+}
+
+/**
+ * Names the message you're already looking at in its open thread, in place: the address bar gains
+ * `message`, so copying it (or reloading) lands back on that message, and nothing else moves — no
+ * scroll, no mark, no new history entry for every click. Any other move drops it again
+ * (`navigate`), so it never outlives the thread it names.
+ */
+export function selectMessage(thread: string, message: string) {
+  const params = new URLSearchParams(location.search)
+  params.set('thread', thread)
+  params.set('message', message)
+  const to = `${current()}?${params}`
+  if (to === current() + location.search) return
+  history.replaceState(history.state, '', address(to))
 }
 
 import type { Filter } from './store.ts'

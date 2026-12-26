@@ -9,7 +9,7 @@ import * as board from './board.ts'
 import { setEditing, toast, useEditing } from './chrome.ts'
 import { displayEmoji } from './emoji.ts'
 import { LOGOS } from './logos.ts'
-import { Ago } from './nav.tsx'
+import { Ago, messageLink, pointAt, selectMessage } from './nav.tsx'
 import { bodyParts, continues, isTask, schemaOf, sourcePlatform, type Groupable, type Pending, type ReplySummary, type State } from './store.ts'
 import { TaskLine } from './task.tsx'
 import { authorName, capital, fileSize, shownName, timingWords } from './words.ts'
@@ -356,6 +356,7 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
       {/* A thread by its first message, or a reply by itself. */}
       <MenuItem onClick={() => void board.addToInbox(m.id)}>{m.re === null ? 'Add thread to inbox' : 'Add to inbox'}</MenuItem>
       {m.text && <MenuItem onClick={() => void copy(m.text, 'text')}>Copy text</MenuItem>}
+      <MenuItem onClick={() => void copy(messageLink(thread, m.channel, m.id), 'link')}>Copy link</MenuItem>
       <MenuItem onClick={() => void copy(String(m.id), `#${m.id}`)} hint={`#${m.id}`}>
         Copy id
       </MenuItem>
@@ -379,6 +380,17 @@ export function MessageRow({ m, options, continued = false }: { m: MessageView; 
         className={`message${continued ? ' continued' : ''}${active ? ' active' : ''}`}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
+        onClick={(event) => {
+          // Clicking a message names it in the address bar, so the URL is its full address.
+          // Its own controls keep their clicks, and so does selecting its text.
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || editing || m.deleted) return
+          if ((event.target as HTMLElement).closest('a, button, input, textarea, select, [contenteditable], [role="menu"], [role="dialog"], [role="listbox"]'))
+            return
+          if (getSelection()?.toString()) return
+          // In a list, the click opens the thread at the message; in the thread, it only names it.
+          if (options.openThread) pointAt(thread, m.channel, m.id)
+          else selectMessage(thread, m.id)
+        }}
       >
         <div className="gutter">
           {continued ? (

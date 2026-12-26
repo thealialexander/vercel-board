@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 // The page's navigation, with the browser's History API faked: which URL each move leaves in the
 // address bar, and what the page hears.
 
-const address = { pathname: '/', search: '' }
+const address = { origin: 'https://board.example', pathname: '/', search: '' }
 const pushState = vi.fn((_: unknown, __: string, to: string) => go(to))
 const replaceState = vi.fn((_: unknown, __: string, to: string) => go(to))
 const heard = vi.fn()
@@ -18,7 +18,7 @@ let nav: typeof import('../inspector/nav.tsx')
 beforeAll(async () => {
   vi.stubGlobal('document', { querySelector: () => null })
   vi.stubGlobal('location', address)
-  vi.stubGlobal('history', { pushState, replaceState })
+  vi.stubGlobal('history', { pushState, replaceState, state: null })
   vi.stubGlobal('dispatchEvent', heard)
   vi.stubGlobal('PopStateEvent', class extends Event {})
   nav = await import('../inspector/nav.tsx')
@@ -60,6 +60,60 @@ describe("the inspector's page, pointing at a message", () => {
     nav.pointAt('50', 'dev', '51')
     nav.navigate(nav.here({ thread: '60' }))
     expect(address.search).toBe('?thread=60')
+  })
+
+  it("names a message by its full address, wherever it's pasted", () => {
+    expect(nav.messageLink('50', 'dev', '51')).toBe('https://board.example/c/dev?thread=50&message=51')
+    // A nested channel keeps its path, and a page served under a path keeps that too.
+    nav.mountAt('/board')
+    try {
+      expect(nav.messageLink('50', 'teams/web', '51')).toBe('https://board.example/board/c/teams/web?thread=50&message=51')
+    } finally {
+      nav.mountAt('')
+    }
+  })
+
+  it('names the clicked message in place, without a move or a history entry', () => {
+    nav.navigate('/c/general?thread=2')
+    pushState.mockClear()
+    heard.mockClear()
+    nav.selectMessage('2', '5')
+    // The address bar now names thread and message; the page hears nothing, so nothing scrolls or marks.
+    expect(address.pathname + address.search).toBe('/c/general?thread=2&message=5')
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/c/general?thread=2&message=5')
+    expect(pushState).not.toHaveBeenCalled()
+    expect(heard).not.toHaveBeenCalled()
+    // Clicking it again is no move at all, and clicking another message renames in place.
+    nav.selectMessage('2', '5')
+    expect(replaceState).toHaveBeenCalledTimes(1)
+    nav.selectMessage('2', '7')
+    expect(address.search).toBe('?thread=2&message=7')
+    expect(pushState).not.toHaveBeenCalled()
+  })
+
+  it('keeps the view and its filters when naming a message, under a base path too', () => {
+    nav.mountAt('/board')
+    try {
+      nav.navigate('/activity?thread=2&label=kind%3Dbug')
+      nav.selectMessage('2', '5')
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/board/activity?thread=2&label=kind%3Dbug&message=5')
+    } finally {
+      nav.mountAt('')
+    }
+  })
+
+  it('leaves the named message behind on any other move', () => {
+    nav.navigate('/c/general?thread=2')
+    nav.selectMessage('2', '5')
+    nav.navigate(nav.here({ thread: '9' }))
+    expect(address.search).toBe('?thread=9')
+    nav.selectMessage('9', '10')
+    nav.navigate('/c/dev')
+    expect(address.pathname + address.search).toBe('/c/dev')
+    nav.navigate('/c/general?thread=2')
+    nav.selectMessage('2', '5')
+    nav.navigate(nav.here({ thread: null }))
+    expect(address.search).toBe('')
   })
 
   it('points at the message the URL already points at again, as a new pointing', () => {
